@@ -33,7 +33,7 @@ import {
   plRecordedDateOnSave,
   validatePl,
 } from '../lib/pl';
-import { listClients } from '../services/clients';
+import { EMPTY_CLIENT, createClient, listClients, updateClient } from '../services/clients';
 import {
   allocateDocumentNumber,
   createDocument,
@@ -141,6 +141,8 @@ export default function DocumentEdit({ type: routeType }: { type: DocType }) {
   const [clients, setClients] = useState<Client[]>([]);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [clientMessage, setClientMessage] = useState('');
+  const [clientBusy, setClientBusy] = useState(false);
   const [showPreview, setShowPreview] = useState(true);
   /** 作成画面に自動で入れた番号（利用者が書き換えていなければ、保存時にこの番号を確保する） */
   const autoNumber = useRef('');
@@ -178,6 +180,12 @@ export default function DocumentEdit({ type: routeType }: { type: DocType }) {
       }
     })().catch((e) => setError(String(e instanceof Error ? e.message : e)));
   }, [id, routeType, fromId, settingsLoading, settings, email]);
+
+  // 保存時のエラーは画面の上に出るので、エラーが出たら上までスクロールして見えるようにする
+  useEffect(() => {
+    if (error && doc) window.scrollTo({ top: 0, behavior: 'smooth' });
+    // doc は依存に含めない（入力のたびにスクロールしないように）
+  }, [error]);
 
   // 作成画面では、次に付く番号を最初から番号欄に入れておく（発行日を変えたら入れ直す。書き換えた番号はそのまま）
   useEffect(() => {
@@ -236,6 +244,60 @@ export default function DocumentEdit({ type: routeType }: { type: DocType }) {
           : { ...d, clientId: null }
         : d,
     );
+  };
+
+  /** 入力中の宛先を取引先マスタに新しく登録し、この帳票をその取引先に結び付ける */
+  const registerClient = async () => {
+    const name = doc.clientName.trim();
+    if (!name) return;
+    const same = clients.find((c) => c.name.trim() === name || `${c.name} ${c.department}`.trim() === name);
+    if (same && !confirm(`同じ名前の取引先「${name}」がすでに登録されています。それでも新しく登録しますか？`)) return;
+    setClientBusy(true);
+    setClientMessage('');
+    try {
+      const input = {
+        ...EMPTY_CLIENT,
+        type: doc.clientType,
+        name,
+        honorific: doc.clientHonorific,
+        postalCode: doc.clientPostalCode.trim(),
+        address: doc.clientAddress.trim(),
+        withholding: info.supportsWithholding && doc.withholdingEnabled,
+      };
+      const newId = await createClient(input);
+      setClients((prev) => [...prev, { ...input, id: newId }].sort((a, b) => a.name.localeCompare(b.name, 'ja')));
+      setDoc((d) => (d ? { ...d, clientId: newId } : d));
+      setClientMessage(`「${name}」を取引先マスタに登録しました。`);
+    } catch (e) {
+      setClientMessage(`取引先の登録に失敗しました: ${String(e)}`);
+    } finally {
+      setClientBusy(false);
+    }
+  };
+
+  /** 選んだ取引先のマスタ（区分・敬称・郵便番号・住所）を、入力中の内容で更新する */
+  const updateClientMaster = async () => {
+    const c = clients.find((x) => x.id === doc.clientId);
+    if (!c) return;
+    setClientBusy(true);
+    setClientMessage('');
+    try {
+      const { id: cid, ...rest } = c;
+      const input = {
+        ...rest,
+        type: doc.clientType,
+        honorific: doc.clientHonorific,
+        postalCode: doc.clientPostalCode.trim(),
+        address: doc.clientAddress.trim(),
+      };
+      await updateClient(cid, input);
+      setClients((prev) => prev.map((x) => (x.id === cid ? { ...input, id: cid } : x)));
+      setClientMessage(`取引先マスタ「${c.name}」を更新しました。`);
+    } catch (e) {
+      setClientMessage(`取引先マスタの更新に失敗しました: ${String(e)}`);
+    } finally {
+      setClientBusy(false);
+    }
   };
 
   const changeClientType = (t: ClientType) =>
@@ -343,12 +405,22 @@ export default function DocumentEdit({ type: routeType }: { type: DocType }) {
         : d,
     );
 
+  // 選んだ取引先の郵便番号・住所などを書き換えたか（マスタの更新ボタンを出す）
+  const selectedClient = clients.find((c) => c.id === doc.clientId);
+  const masterChanged = Boolean(
+    selectedClient &&
+      (selectedClient.type !== doc.clientType ||
+        selectedClient.honorific !== doc.clientHonorific ||
+        selectedClient.postalCode.trim() !== doc.clientPostalCode.trim() ||
+        selectedClient.address.trim() !== doc.clientAddress.trim()),
+  );
+
   const previewDoc: DocumentData = { ...doc, totals, number: doc.number || '（保存時に採番）' };
   const numberIsAuto = !id && doc.number !== '' && doc.number === autoNumber.current;
 
   return (
     <div className="page">
-      <div className="page-head">
+      <div className="page-head sticky-head">
         <h2>
           {info.label}
           {id ? `の編集 ${doc.number}` : 'の作成'}
@@ -485,6 +557,21 @@ export default function DocumentEdit({ type: routeType }: { type: DocType }) {
                 住所
                 <textarea rows={2} value={doc.clientAddress} onChange={(e) => set('clientAddress', e.target.value)} />
               </label>
+              {(!doc.clientId && doc.clientName.trim()) || masterChanged || clientMessage ? (
+                <div className="span-2 client-master-row">
+                  {!doc.clientId && doc.clientName.trim() && (
+                    <button type="button" className="btn btn-sm" disabled={clientBusy} onClick={() => void registerClient()}>
+                      ＋ この内容で取引先マスタに登録
+                    </button>
+                  )}
+                  {masterChanged && (
+                    <button type="button" className="btn btn-sm" disabled={clientBusy} onClick={() => void updateClientMaster()}>
+                      取引先マスタの内容を更新
+                    </button>
+                  )}
+                  {clientMessage && <span className="small muted">{clientMessage}</span>}
+                </div>
+              ) : null}
             </div>
           </section>
 

@@ -354,3 +354,13 @@ details > summary.section-title { cursor: pointer; }
 .print-toolbar-alert { max-width: 210mm; margin: 0 auto 12px; }
 
 .field-hint { font-size: 11px; color: var(--muted); }
+
+/* 作成・編集画面: タイトルとボタンの行をメニューの下に固定 */
+.sticky-head { position: sticky; top: 52px; z-index: 9; background: var(--bg); margin: -20px -20px 16px; padding: 12px 20px; border-bottom: 1px solid var(--border); box-shadow: 0 2px 6px rgba(15, 23, 42, .06); }
+@media (min-width: 1101px) {
+  .editor.with-preview .editor-preview { top: 130px; max-height: calc(100vh - 146px); }
+}
+.client-master-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+@media (max-width: 720px) {
+  .sticky-head { position: static; margin: 0 0 16px; padding: 0; border: none; box-shadow: none; background: none; }
+}
