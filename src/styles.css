@@ -364,3 +364,11 @@ details > summary.section-title { cursor: pointer; }
 @media (max-width: 720px) {
   .sticky-head { position: static; margin: 0 0 16px; padding: 0; border: none; box-shadow: none; background: none; }
 }
+
+/* 「保存してPDF」で PDF を作るとき、帳票を画面の外に描画する */
+.pdf-render { position: fixed; left: -10000px; top: 0; width: 210mm; pointer-events: none; }
+
+/* 画面右下のお知らせ（レイアウトを動かさない） */
+.toast { position: fixed; right: 20px; bottom: 20px; z-index: 60; background: #116329; color: #fff; padding: 10px 16px; border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,.2); font-size: 14px; animation: toast-in .2s ease-out; }
+@keyframes toast-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@media print { .toast { display: none; } }

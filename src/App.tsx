@@ -30,8 +30,9 @@ export default function App() {
           {DOC_TYPE_ORDER.map((t) => (
             <Route key={t} path={`/${DOC_TYPES[t].path}`}>
               <Route index element={<DocumentList key={t} type={t} />} />
-              <Route path="new" element={<DocumentEdit key={`${t}-new`} type={t} />} />
-              <Route path=":id" element={<DocumentEdit key={`${t}-edit`} type={t} />} />
+              {/* 作成と編集で同じ key にして、新規保存で URL が変わっても画面を作り直さない */}
+              <Route path="new" element={<DocumentEdit key={`${t}-editor`} type={t} />} />
+              <Route path=":id" element={<DocumentEdit key={`${t}-editor`} type={t} />} />
             </Route>
           ))}
           <Route path="/clients" element={<Clients />} />

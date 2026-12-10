@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { flushSync } from 'react-dom';
 import DocumentPreview from '../components/DocumentPreview';
 import ItemsEditor from '../components/ItemsEditor';
 import { useAuth } from '../contexts/AuthContext';
@@ -21,6 +22,7 @@ import {
   printPath,
 } from '../lib/docTypes';
 import { calcDueDate, todayIso } from '../lib/format';
+import { downloadSheetPdf, pdfFileName } from '../lib/pdf';
 import {
   PL_APP_URL,
   plCompanyName,
@@ -143,6 +145,12 @@ export default function DocumentEdit({ type: routeType }: { type: DocType }) {
   const [saving, setSaving] = useState(false);
   const [clientMessage, setClientMessage] = useState('');
   const [clientBusy, setClientBusy] = useState(false);
+  const [notice, setNotice] = useState('');
+  /** PDF 作成用に画面外へ描画する帳票（保存した内容） */
+  const [pdfDoc, setPdfDoc] = useState<DocumentData | null>(null);
+  const pdfRef = useRef<HTMLDivElement>(null);
+  /** 新規保存直後に URL だけ /new → /:id に変えたとき、読み込み直しをしないための目印 */
+  const justSavedId = useRef('');
   const [showPreview, setShowPreview] = useState(true);
   /** 作成画面に自動で入れた番号（利用者が書き換えていなければ、保存時にこの番号を確保する） */
   const autoNumber = useRef('');
@@ -157,7 +165,13 @@ export default function DocumentEdit({ type: routeType }: { type: DocType }) {
 
   useEffect(() => {
     if (settingsLoading) return;
+    // 新規保存の直後（URL が /:id に変わっただけ）は、画面の内容をそのまま使う
+    if (id && justSavedId.current === id) {
+      justSavedId.current = '';
+      return;
+    }
     setError('');
+    setNotice('');
     setDoc(null);
     (async () => {
       if (id) {
@@ -180,6 +194,13 @@ export default function DocumentEdit({ type: routeType }: { type: DocType }) {
       }
     })().catch((e) => setError(String(e instanceof Error ? e.message : e)));
   }, [id, routeType, fromId, settingsLoading, settings, email]);
+
+  // 「保存しました」などのお知らせは 5 秒で消す
+  useEffect(() => {
+    if (!notice) return;
+    const t = window.setTimeout(() => setNotice(''), 5000);
+    return () => window.clearTimeout(t);
+  }, [notice]);
 
   // 保存時のエラーは画面の上に出るので、エラーが出たら上までスクロールして見えるようにする
   useEffect(() => {
@@ -330,6 +351,7 @@ export default function DocumentEdit({ type: routeType }: { type: DocType }) {
 
   const save = async (afterSave: 'stay' | 'print' | 'pdf') => {
     setError('');
+    setNotice('');
     if (!doc.clientName.trim()) return setError(`${info.recipientLabel}を入力してください`);
     const items = doc.items.filter((i) => i.name.trim() || i.unitPrice);
     if (items.length === 0) return setError('明細を1行以上入力してください');
@@ -380,7 +402,32 @@ export default function DocumentEdit({ type: routeType }: { type: DocType }) {
         docId = await createDocument(data);
       }
       setDoc(data);
-      navigate(afterSave === 'stay' ? editPath(data.type, docId) : printPath(data.type, docId, afterSave), { replace: !id });
+      setOriginalNumber(data.number);
+      if (afterSave === 'print') {
+        navigate(printPath(data.type, docId, 'print'), { replace: !id });
+        return;
+      }
+      if (afterSave === 'pdf') {
+        // 画面はそのままで、保存した内容を画面外に描画して PDF にする
+        flushSync(() => setPdfDoc(data));
+        const el = pdfRef.current?.querySelector<HTMLElement>('.sheet');
+        try {
+          if (!el) throw new Error('帳票を描画できませんでした');
+          await downloadSheetPdf(el, pdfFileName([info.label, data.number, data.clientName]));
+          setNotice('保存して、PDFをダウンロードしました。');
+        } catch (e) {
+          setError(`保存しましたが、PDFの作成に失敗しました: ${String(e)}`);
+        } finally {
+          setPdfDoc(null);
+        }
+      } else {
+        setNotice('保存しました。');
+      }
+      if (!id) {
+        // 新規作成 → URL を編集用に変える（画面は作り直さない）
+        justSavedId.current = docId;
+        navigate(editPath(data.type, docId), { replace: true });
+      }
     } catch (e) {
       setError(e instanceof UserError ? e.message : `保存に失敗しました: ${String(e)}`);
     } finally {
@@ -458,12 +505,18 @@ export default function DocumentEdit({ type: routeType }: { type: DocType }) {
             保存して印刷
           </button>
           <button className="btn btn-primary" disabled={saving} onClick={() => void save('pdf')}>
-            保存してPDF
+            {saving ? '処理中…' : '保存してPDF'}
           </button>
         </div>
       </div>
 
       {error && <div className="alert alert-error">{error}</div>}
+      {notice && !error && (
+        // 画面の右下に出す（上に差し込むと内容がずれてスクロール位置が動くため）
+        <div className="toast" role="status">
+          ✓ {notice}
+        </div>
+      )}
       {!settings.name && (
         <div className="alert">
           自社情報が未設定です。<Link to="/settings">自社設定</Link>で会社名・登録番号などを登録してください。
@@ -871,6 +924,11 @@ export default function DocumentEdit({ type: routeType }: { type: DocType }) {
           </div>
         )}
       </div>
+      {pdfDoc && (
+        <div className="pdf-render" ref={pdfRef} aria-hidden>
+          <DocumentPreview doc={pdfDoc} company={settings} />
+        </div>
+      )}
     </div>
   );
 }
